@@ -221,3 +221,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Kamera_Ceza: kamera goruntuleri repoya girmez
+snapshots/
+cezalar/
