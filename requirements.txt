@@ -1,3 +1,10 @@
 opencv-python==5.1.0.95
 onvif-zeep==0.2.12
 python-dotenv==1.2.4
+fast-alpr[onnx-gpu]==0.4.0
+onnxruntime-gpu[cuda,cudnn]==1.32.0
+
+# DIKKAT: fast-alpr "opencv-python-headless" kurar; bu pencere acmayi bozar.
+# Kurulumdan sonra:
+#   pip uninstall -y opencv-python-headless
+#   pip install --force-reinstall --no-deps opencv-python==5.1.0.95
