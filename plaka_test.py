@@ -1,4 +1,4 @@
-"""fast-alpr ile bir fotograftaki plakalari bulup okur (deneme betigi).
+"""Bir fotograftaki plakalari bulup okur (deneme betigi).
 
 Kullanim:
     venv\\Scripts\\python.exe plaka_test.py                    # snapshots\\ icindeki en yeni foto
@@ -17,26 +17,10 @@ from pathlib import Path
 import cv2
 
 from kamera import PROJE_KLASORU, KameraHatasi, jpg_kaydet, jpg_oku, kare_al, rtsp_adresi
+from plaka import PlakaOkuyucu, gecerli_tr_plaka
 
 SNAPSHOTS = PROJE_KLASORU / "snapshots"
 SONUC = SNAPSHOTS / "plaka_test_sonuc.jpg"
-
-TESPIT_MODELI = "yolo-v9-s-608-license-plate-end2end"
-OCR_MODELI = "cct-s-v2-global-model"
-
-
-def saglayicilar():
-    """Varsa NVIDIA GPU (CUDA), yoksa CPU."""
-    import onnxruntime as ort
-
-    try:
-        ort.preload_dlls()  # pip ile gelen CUDA/cuDNN DLL'lerini yukler
-    except (AttributeError, Exception):
-        pass
-    mevcut = ort.get_available_providers()
-    if "CUDAExecutionProvider" in mevcut:
-        return ["CUDAExecutionProvider", "CPUExecutionProvider"]
-    return ["CPUExecutionProvider"]
 
 
 def main() -> int:
@@ -56,37 +40,25 @@ def main() -> int:
         print(f"HATA: {e}", file=sys.stderr)
         return 1
 
-    from fast_alpr import ALPR
-
-    prov = saglayicilar()
-    print(f"Calisma ortami: {prov[0]}")
-    alpr = ALPR(
-        detector_model=TESPIT_MODELI,
-        detector_providers=prov,
-        ocr_model=OCR_MODELI,
-        ocr_providers=prov,
-    )
-
-    alpr.predict(kare)  # ilk calisma model yukleme/isinma, sureye katmiyoruz
+    okuyucu = PlakaOkuyucu()
+    print(f"Calisma ortami: {okuyucu.saglayicilar[0]}")
+    okuyucu.oku(kare)  # ilk calisma model yukleme/isinma, sureye katmiyoruz
     t = time.perf_counter()
-    sonuclar = alpr.predict(kare)
+    okumalar = okuyucu.oku(kare)
     sure_ms = (time.perf_counter() - t) * 1000
 
-    print(f"{len(sonuclar)} plaka bulundu ({sure_ms:.0f} ms):")
+    print(f"{len(okumalar)} plaka bulundu ({sure_ms:.0f} ms):")
     cizim = kare.copy()
-    for s in sonuclar:
-        k = s.detection.bounding_box
-        metin = s.ocr.text if s.ocr else "?"
-        guven = s.ocr.confidence if s.ocr else 0
-        if isinstance(guven, (list, tuple)):
-            guven = sum(guven) / len(guven) if guven else 0
+    for o in okumalar:
+        x1, y1, x2, y2 = o.kutu
+        gecerli = gecerli_tr_plaka(o.plaka)
         print(
-            f"  {metin:<10} okuma guveni {float(guven):.2f} | tespit guveni "
-            f"{s.detection.confidence:.2f} | kutu ({k.x1},{k.y1})-({k.x2},{k.y2}) "
-            f"{k.x2 - k.x1}x{k.y2 - k.y1} px"
+            f"  {o.plaka or '?':<10} {'gecerli' if gecerli else 'GECERSIZ':<8} okuma {o.guven:.2f} | "
+            f"tespit {o.tespit_guveni:.2f} | {x2 - x1}x{y2 - y1} px"
         )
-        cv2.rectangle(cizim, (k.x1, k.y1), (k.x2, k.y2), (0, 255, 0), 2)
-        cv2.putText(cizim, metin, (k.x1, k.y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (0, 255, 0), 2, cv2.LINE_AA)
+        renk = (0, 255, 0) if gecerli else (0, 0, 255)
+        cv2.rectangle(cizim, (x1, y1), (x2, y2), renk, 2)
+        cv2.putText(cizim, o.plaka or "?", (x1, y1 - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.9, renk, 2, cv2.LINE_AA)
 
     jpg_kaydet(cizim, SONUC)
     print(f"Cizimli sonuc -> {SONUC}")

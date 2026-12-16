@@ -152,6 +152,80 @@ def kare_al(rtsp_url: str):
         yakala.release()
 
 
+class CanliKamera:
+    """Arka planda kameradan surekli kare okur, her zaman en guncel kareyi tutar.
+
+    Isleme yavas kalirsa eski kareler birikmez (gecikme olusmaz). Baglanti
+    koparsa kendi kendine yeniden baglanir.
+    """
+
+    YENIDEN_DENEME_SN = 5
+
+    def __init__(self, url_saglayici=rtsp_adresi, kayitci=None):
+        import logging
+        import threading
+
+        self._url_saglayici = url_saglayici
+        self._log = kayitci or logging.getLogger(__name__)
+        self._kilit = threading.Lock()
+        self._dur = threading.Event()
+        self._kare = None
+        self._zaman = None
+        self._sira = 0
+        self._is = threading.Thread(target=self._calis, name="kamera", daemon=True)
+
+    def baslat(self):
+        self._is.start()
+        return self
+
+    def durdur(self):
+        self._dur.set()
+        self._is.join(timeout=ZAMAN_ASIMI_SN + 2)
+
+    def son_kare(self, onceki_sira: int = 0):
+        """(kare, zaman, sira) dondurur; onceki_sira'dan yeni kare yoksa (None, None, onceki_sira)."""
+        with self._kilit:
+            if self._kare is None or self._sira == onceki_sira:
+                return None, None, onceki_sira
+            return self._kare, self._zaman, self._sira
+
+    def _calis(self):
+        from datetime import datetime
+
+        url = None
+        while not self._dur.is_set():
+            yakala = None
+            try:
+                if url is None:
+                    url = self._url_saglayici()
+                yakala = cv2.VideoCapture(
+                    url,
+                    cv2.CAP_FFMPEG,
+                    [
+                        cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, ZAMAN_ASIMI_SN * 1000,
+                        cv2.CAP_PROP_READ_TIMEOUT_MSEC, ZAMAN_ASIMI_SN * 1000,
+                    ],
+                )
+                if not yakala.isOpened():
+                    raise KameraHatasi("RTSP akisi acilamadi.")
+                self._log.info("Kameraya baglanildi: %s", sifreyi_gizle(url))
+                while not self._dur.is_set():
+                    ok, kare = yakala.read()
+                    if not ok or kare is None:
+                        raise KameraHatasi("Kare okunamadi, baglanti koptu.")
+                    with self._kilit:
+                        self._kare = kare
+                        self._zaman = datetime.now()
+                        self._sira += 1
+            except Exception as e:  # her hatada bekleyip yeniden dene
+                self._log.warning("Kamera: %s %d sn sonra yeniden denenecek.", e, self.YENIDEN_DENEME_SN)
+                url = None  # ONVIF'ten adresi yeniden al (IP/akis degismis olabilir)
+                self._dur.wait(self.YENIDEN_DENEME_SN)
+            finally:
+                if yakala is not None:
+                    yakala.release()
+
+
 def jpg_kaydet(kare, yol: Path, kalite: int = 95) -> Path:
     """Kareyi JPG olarak kaydeder.
 
