@@ -44,20 +44,24 @@ def ayarlari_oku() -> dict:
     return ayar
 
 
-def onvif_rtsp_adresi(ayar: dict) -> str:
-    """ONVIF ile kamera bilgisini ve en yuksek cozunurluklu RTSP adresini okur."""
+def onvif_baglan(ayar: dict):
     from onvif import ONVIFCamera
     from zeep.transports import Transport
 
+    return ONVIFCamera(
+        ayar["ip"],
+        ayar["port"],
+        ayar["kullanici"],
+        ayar["sifre"],
+        transport=Transport(timeout=ZAMAN_ASIMI_SN, operation_timeout=ZAMAN_ASIMI_SN),
+    )
+
+
+def onvif_rtsp_adresi(ayar: dict) -> str:
+    """ONVIF ile kamera bilgisini ve en yuksek cozunurluklu RTSP adresini okur."""
     print(f"ONVIF ile baglaniliyor: {ayar['ip']}:{ayar['port']} ...")
     try:
-        kamera = ONVIFCamera(
-            ayar["ip"],
-            ayar["port"],
-            ayar["kullanici"],
-            ayar["sifre"],
-            transport=Transport(timeout=ZAMAN_ASIMI_SN, operation_timeout=ZAMAN_ASIMI_SN),
-        )
+        kamera = onvif_baglan(ayar)
         bilgi = kamera.devicemgmt.GetDeviceInformation()
         print(
             f"  Kamera: {bilgi.Manufacturer} {bilgi.Model} "

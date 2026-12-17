@@ -11,6 +11,10 @@ Kontroller:
     Enter / Bosluk  kaydet ve cik (en az 3 nokta)
     Esc / Q         kaydetmeden cik
 
+Kaydederken kameranin o anki acisi, zoom'u ve dubanin goruntudeki yeri de alan.json'a
+yazilir; ceza.py her acilista kamerayi buraya getirir. Once kamerayi ayarlayin, sonra
+bunu calistirin.
+
 Cizgiler sadece bu pencerede gorunur; kaydedilen ceza fotograflarina islenmez.
 """
 
@@ -23,6 +27,7 @@ import numpy as np
 
 from alan import ALAN_DOSYASI, Alan
 from kamera import PROJE_KLASORU, KameraHatasi, ekrana_sigdir, jpg_kaydet, jpg_oku, kare_al, rtsp_adresi
+from konum import IsaretBulucu, Ptz, olcek_bul, sapma
 
 PENCERE = "Alan ciz"
 ONIZLEME = PROJE_KLASORU / "snapshots" / "alan_onizleme.jpg"
@@ -49,6 +54,22 @@ def ciz(kare, noktalar, olcek=1.0, yardim=True):
     return tuval
 
 
+def referans_al(kare, kameradan=True):
+    """Kameranin simdiki acisi, zoom'u ve isaretlerin karedeki yeri; alinamazsa None."""
+    olcek = olcek_bul(kare) if kameradan else None
+    if olcek is None:
+        return None
+    isaretler = IsaretBulucu(olcek).bul(kare)
+    if "duba" not in isaretler:
+        return None
+    try:
+        ptz = Ptz().konum()
+    except Exception as e:  # ONVIF cok cesitli hata firlatabiliyor
+        print(f"UYARI: Kamera acisi okunamadi: {e}")
+        return None
+    return {"ptz": list(ptz), "olcek": olcek, **{ad: [round(v) for v in n] for ad, n in isaretler.items()}}
+
+
 def pencere_acik() -> bool:
     try:
         return cv2.getWindowProperty(PENCERE, cv2.WND_PROP_VISIBLE) >= 1
@@ -69,10 +90,17 @@ def main() -> int:
 
     yukseklik, genislik = kare.shape[:2]
     kucuk, olcek = ekrana_sigdir(kare)
+    referans = referans_al(kare, kameradan=not secenek.resim)
+    if referans is None:
+        print("UYARI: Kamera acisi referansi alinamadi. Alani boyle kaydederseniz ceza.py baslamaz. "
+              "Esc ile cikip tekrar deneyin (--resim ile cizilen alanda referans olmaz).")
 
     noktalar = []
     if ALAN_DOSYASI.exists():
         eski = Alan.yukle()
+        if referans and eski.referans and eski.referans.get("olcek") == referans["olcek"]:
+            # kamera o zamandan beri kaymissa eski alani yolun ayni yerine getir
+            eski = eski.kaydirilmis(*(sapma(referans, eski.referans) or (0, 0)))
         noktalar = [tuple(map(int, p)) for p in eski.olcekli_noktalar(genislik, yukseklik)]
         print(f"Mevcut alan yuklendi ({len(noktalar)} nokta). C ile temizleyip bastan cizebilirsiniz.")
 
@@ -102,7 +130,7 @@ def main() -> int:
             if len(noktalar) < 3:
                 print("En az 3 nokta gerekli.")
                 continue
-            yol = Alan(noktalar, (genislik, yukseklik)).kaydet()
+            yol = Alan(noktalar, (genislik, yukseklik), referans).kaydet()
             jpg_kaydet(ciz(kare, noktalar, 1.0, yardim=False), ONIZLEME)
             print(f"Alan kaydedildi ({len(noktalar)} nokta, {genislik}x{yukseklik}) -> {yol}")
             print(f"Onizleme -> {ONIZLEME}")

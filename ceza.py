@@ -8,9 +8,14 @@ Kayit kurallari:
   - Kayit: cezalar/GG.AA.YYYY/PLAKA.jpg; kamera goruntusu oldugu gibi,
     sadece sag altta tarih-saat yazar (bilgisayar saati).
 
+Acilista kamera kayitli aci ve zoom'a getirilir, kalan sapma duzeltilir (bkz. konum.py).
+Aci dogrulanamazsa program baslamaz. Calisirken saatte bir yeniden olculur; kamera
+oynatilmaz, yalnizca alan kaydirilir.
+
 Kullanim:
     venv\\Scripts\\python.exe ceza.py            # calistir (durdurmak icin Ctrl+C)
     venv\\Scripts\\python.exe ceza.py --goster   # canli izleme penceresiyle (Q ile cikis)
+    venv\\Scripts\\python.exe ceza.py --kontrolsuz # aci kontrolu yapmadan baslat
 """
 
 import argparse
@@ -26,6 +31,7 @@ import numpy as np
 
 from alan import ALAN_DOSYASI, Alan
 from kamera import PROJE_KLASORU, CanliKamera, ekrana_sigdir, jpg_kaydet
+from konum import SapmaTakibi, hizala
 from plaka import Okuma, PlakaOkuyucu, gecerli_tr_plaka
 
 CEZA_KLASORU = PROJE_KLASORU / "cezalar"
@@ -152,6 +158,7 @@ def main() -> int:
     arg.add_argument("--alan", type=Path, default=ALAN_DOSYASI, help="Alan dosyasi (varsayilan alan.json)")
     arg.add_argument("--cikis", type=Path, default=CEZA_KLASORU, help="Kayit klasoru (varsayilan cezalar)")
     arg.add_argument("--ayrinti", action="store_true", help="Atlanan plakalari da logla")
+    arg.add_argument("--kontrolsuz", action="store_true", help="Acilistaki kamera acisi kontrolunu atla")
     secenek = arg.parse_args()
 
     log_ayarla(secenek.ayrinti)
@@ -160,13 +167,32 @@ def main() -> int:
         log.error("Alan dosyasi yok: %s. Once alan_ciz.py ile alani cizin.", secenek.alan)
         return 1
     alan = Alan.yukle(secenek.alan)
-    kaydedici = CezaKaydedici(alan, secenek.cikis)
 
     okuyucu = PlakaOkuyucu()
     log.info("Plaka okuyucu hazir (%s). Alan: %d nokta. Kayit: %s",
              okuyucu.saglayicilar[0], len(alan.noktalar), secenek.cikis)
 
     kamera = CanliKamera(kayitci=log).baslat()
+    cizilen_alan, takip = alan, None
+    if not secenek.kontrolsuz:
+        try:
+            fark = hizala(kamera, alan.referans) if alan.referans else None
+            if not alan.referans:
+                log.error("Alan dosyasinda kamera acisi kayitli degil; alan_ciz.py ile alani yeniden kaydedin.")
+        except KeyboardInterrupt:
+            fark = None
+        except Exception as e:  # ONVIF cok cesitli hata firlatabiliyor
+            log.error("Kamera acisi kontrol edilemedi: %s", e)
+            fark = None
+        if fark is None:
+            log.error("Yanlis ceza yazmamak icin program baslatilmadi. Kamerayi kontrol edin "
+                      "(kontrolu atlamak icin: --kontrolsuz).")
+            kamera.durdur()
+            return 1
+        takip = SapmaTakibi(alan.referans, fark)
+        alan = alan.kaydirilmis(*fark)
+    kaydedici = CezaKaydedici(alan, secenek.cikis)
+
     sira, islenen, toplam_kayit = 0, 0, 0
     son_durum = time.monotonic()
     try:
@@ -176,8 +202,12 @@ def main() -> int:
                 time.sleep(0.01)
                 continue
 
+            if takip and takip.isle(kare):
+                kaydedici.alan = cizilen_alan.kaydirilmis(*takip.fark)
+
             okumalar = okuyucu.oku(kare)
-            toplam_kayit += len(kaydedici.isle(okumalar, kare, zaman))
+            if takip is None or takip.guvenli:
+                toplam_kayit += len(kaydedici.isle(okumalar, kare, zaman))
             islenen += 1
 
             if time.monotonic() - son_durum >= 60:
@@ -186,7 +216,7 @@ def main() -> int:
                 son_durum, islenen = time.monotonic(), 0
 
             if secenek.goster:
-                cv2.imshow("Kamera_Ceza (Q: cikis)", izleme_karesi(kare, alan, okumalar, kaydedici))
+                cv2.imshow("Kamera_Ceza (Q: cikis)", izleme_karesi(kare, kaydedici.alan, okumalar, kaydedici))
                 if cv2.waitKey(1) & 0xFF in (ord("q"), ord("Q"), 27):
                     break
     except KeyboardInterrupt:

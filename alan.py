@@ -19,24 +19,32 @@ class Alan:
     cozunurlukte kare verirse noktalar orantili olarak olceklenir.
     """
 
-    def __init__(self, noktalar, cozunurluk):
+    def __init__(self, noktalar, cozunurluk, referans=None):
         if len(noktalar) < 3:
             raise ValueError("Cokgen icin en az 3 nokta gerekli.")
         self.noktalar = [(int(x), int(y)) for x, y in noktalar]
         self.cozunurluk = (int(cozunurluk[0]), int(cozunurluk[1]))  # (genislik, yukseklik)
+        # alan cizilirken dubanin/levhanin yeri, kameranin acisi ve zoom'u (bkz. konum.py)
+        self.referans = referans
         self._maske = None
         self._maske_boyutu = None
 
     # --- dosya ---------------------------------------------------------------
     def kaydet(self, yol: Path = ALAN_DOSYASI) -> Path:
         veri = {"cozunurluk": list(self.cozunurluk), "noktalar": [list(n) for n in self.noktalar]}
+        if self.referans:
+            veri["referans"] = self.referans
         yol.write_text(json.dumps(veri, indent=2), encoding="utf-8")
         return yol
 
     @classmethod
     def yukle(cls, yol: Path = ALAN_DOSYASI) -> "Alan":
         veri = json.loads(yol.read_text(encoding="utf-8"))
-        return cls(veri["noktalar"], veri["cozunurluk"])
+        return cls(veri["noktalar"], veri["cozunurluk"], veri.get("referans"))
+
+    def kaydirilmis(self, dx: float, dy: float) -> "Alan":
+        """Kamera sapmasi kadar kaydirilmis kopya; dosyadaki alan degismez."""
+        return Alan([(round(x + dx), round(y + dy)) for x, y in self.noktalar], self.cozunurluk)
 
     # --- geometri ------------------------------------------------------------
     def olcekli_noktalar(self, genislik: int, yukseklik: int) -> np.ndarray:
