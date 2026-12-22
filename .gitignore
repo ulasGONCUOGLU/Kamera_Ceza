@@ -226,3 +226,7 @@ __marimo__/
 snapshots/
 cezalar/
 logs/
+
+# Kamera tanimlari (ayarlar.db) ve kameraya ozel sablonlar bu bilgisayarda kalir
+*.db
+referans/kameralar/

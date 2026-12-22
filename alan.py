@@ -1,15 +1,9 @@
-"""Denetim alani (cokgen): kaydetme, yukleme ve "plaka tamamen icinde mi" kontrolu."""
+"""Denetim alani (cokgen) ve "plaka tamamen icinde mi" kontrolu. Saklama: ayarlar.py."""
 
-import json
 import math
-from pathlib import Path
 
 import cv2
 import numpy as np
-
-from kamera import PROJE_KLASORU
-
-ALAN_DOSYASI = PROJE_KLASORU / "alan.json"
 
 
 class Alan:
@@ -29,17 +23,13 @@ class Alan:
         self._maske = None
         self._maske_boyutu = None
 
-    # --- dosya ---------------------------------------------------------------
-    def kaydet(self, yol: Path = ALAN_DOSYASI) -> Path:
-        veri = {"cozunurluk": list(self.cozunurluk), "noktalar": [list(n) for n in self.noktalar]}
-        if self.referans:
-            veri["referans"] = self.referans
-        yol.write_text(json.dumps(veri, indent=2), encoding="utf-8")
-        return yol
+    # --- saklama (ayarlar.db) --------------------------------------------------
+    def sozluk(self) -> dict:
+        return {"cozunurluk": list(self.cozunurluk), "noktalar": [list(n) for n in self.noktalar],
+                "referans": self.referans}
 
     @classmethod
-    def yukle(cls, yol: Path = ALAN_DOSYASI) -> "Alan":
-        veri = json.loads(yol.read_text(encoding="utf-8"))
+    def sozlukten(cls, veri: dict) -> "Alan":
         return cls(veri["noktalar"], veri["cozunurluk"], veri.get("referans"))
 
     def kaydirilmis(self, dx: float, dy: float) -> "Alan":

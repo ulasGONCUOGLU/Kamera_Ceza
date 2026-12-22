@@ -3,7 +3,8 @@
 Kullanim:
     venv\\Scripts\\python.exe plaka_test.py                    # snapshots\\ icindeki en yeni foto
     venv\\Scripts\\python.exe plaka_test.py snapshots\\x.jpg
-    venv\\Scripts\\python.exe plaka_test.py --kamera           # kameradan anlik kare
+    venv\\Scripts\\python.exe plaka_test.py --kamera           # ilk kameradan anlik kare
+    venv\\Scripts\\python.exe plaka_test.py --kamera Kam2      # Kam2'den anlik kare
 
 Sonuc cizimli olarak snapshots\\plaka_test_sonuc.jpg dosyasina kaydedilir.
 Bu cizimler sadece deneme icindir; ceza fotograflarina islenmez.
@@ -14,9 +15,10 @@ import sys
 import time
 from pathlib import Path
 
+import kamera  # noqa: F401  -- cv2'den once yuklenmeli (RTSP/FFmpeg ayarlari)
 import cv2
 
-from kamera import PROJE_KLASORU, KameraHatasi, jpg_kaydet, jpg_oku, kare_al, rtsp_adresi
+from kamera import PROJE_KLASORU, KameraHatasi, jpg_kaydet, jpg_oku, kamera_ayari, kare_al, rtsp_adresi
 from plaka import PlakaOkuyucu, gecerli_tr_plaka
 
 SNAPSHOTS = PROJE_KLASORU / "snapshots"
@@ -26,12 +28,13 @@ SONUC = SNAPSHOTS / "plaka_test_sonuc.jpg"
 def main() -> int:
     arg = argparse.ArgumentParser()
     arg.add_argument("resim", nargs="?", type=Path)
-    arg.add_argument("--kamera", action="store_true")
+    arg.add_argument("--kamera", nargs="?", const="", default=None, metavar="ISIM",
+                     help="Kameradan anlik kare (isim bos: ilk kamera)")
     secenek = arg.parse_args()
 
     try:
-        if secenek.kamera:
-            kare = kare_al(rtsp_adresi())
+        if secenek.kamera is not None:
+            kare = kare_al(rtsp_adresi(kamera_ayari(secenek.kamera or None)))
         else:
             yol = secenek.resim or max(SNAPSHOTS.glob("test_*.jpg"), key=lambda p: p.stat().st_mtime)
             print(f"Resim: {yol}")

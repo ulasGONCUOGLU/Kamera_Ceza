@@ -1,16 +1,20 @@
 """Kameraya baglanma ve kare alma ile ilgili ortak kod.
 
-Kameranin hicbir ayari degistirilmez; ONVIF yalnizca bilgi okumak
-(marka/model ve RTSP adresi) icin kullanilir.
+Kamera bilgileri .env'den okunur: KAMERA1_ISIM, KAMERA1_IP, KAMERA1_SIFRE ... (bkz. .env.example).
+Kameranin acisini yalnizca konum.py degistirir (acilista kayitli aciya dondurme).
 """
 
 import os
+import re
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
 # OpenCV'nin RTSP'yi TCP ile acmasi icin; cv2 import edilmeden once ayarlanmali.
 # UDP'de kayip paketler gri/bozuk kareye yol acabiliyor.
 os.environ.setdefault("OPENCV_FFMPEG_CAPTURE_OPTIONS", "rtsp_transport;tcp")
+# FFmpeg yalnizca ciddi hatalari yazsin (cv2 import edilmeden once ayarlanmali). Bazi kameralar akisa markaya ozel ek bilgi (SEI)
+# koyuyor; FFmpeg her karede "SEI type 5 ... truncated" uyarisi basiyordu. Goruntuye etkisi yok.
+os.environ.setdefault("OPENCV_FFMPEG_LOGLEVEL", "8")
 
 import cv2  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
@@ -24,24 +28,57 @@ class KameraHatasi(Exception):
     pass
 
 
-def ayarlari_oku() -> dict:
+def _env_yukle():
     env_yolu = PROJE_KLASORU / ".env"
     if not env_yolu.exists():
         raise KameraHatasi(
             ".env dosyasi bulunamadi. .env.example dosyasini .env olarak "
-            "kopyalayip IP, kullanici adi ve sifreyi doldurun."
+            "kopyalayip kamera bilgilerini doldurun."
         )
-    load_dotenv(env_yolu)
-    ayar = {
-        "ip": os.getenv("KAMERA_IP", "").strip(),
-        "port": int(os.getenv("KAMERA_ONVIF_PORT", "80").strip() or 80),
-        "kullanici": os.getenv("KAMERA_KULLANICI", "").strip(),
-        "sifre": os.getenv("KAMERA_SIFRE", ""),
-        "rtsp_url": os.getenv("RTSP_URL", "").strip(),
+    load_dotenv(env_yolu, override=True)
+
+
+def _kamera(on_ek: str, varsayilan_isim: str) -> dict:
+    deger = lambda ad, v="": (os.getenv(on_ek + ad) or v).strip()
+    return {
+        "isim": deger("ISIM", varsayilan_isim),
+        "ip": deger("IP"),
+        "port": int(deger("PORT", "80") or 80),
+        "kullanici": deger("KULLANICI", "admin"),
+        "sifre": os.getenv(on_ek + "SIFRE", ""),
+        "rtsp_url": deger("RTSP"),
     }
-    if not ayar["ip"] and not ayar["rtsp_url"]:
-        raise KameraHatasi(".env icinde KAMERA_IP bos.")
-    return ayar
+
+
+def kameralari_oku() -> list[dict]:
+    """.env'deki kameralar (KAMERA1_..., KAMERA2_..., sirayla)."""
+    _env_yukle()
+    numaralar = sorted({int(m.group(1)) for a in os.environ for m in [re.match(r"KAMERA(\d+)_", a)] if m})
+    kameralar = [_kamera(f"KAMERA{n}_", f"Kam{n}") for n in numaralar]
+    if not kameralar and (os.getenv("KAMERA_IP") or os.getenv("RTSP_URL")):  # eski tek kamera bicimi
+        k = _kamera("KAMERA_", "Kam1")
+        k["port"] = int((os.getenv("KAMERA_ONVIF_PORT") or "80").strip() or 80)
+        k["rtsp_url"] = (os.getenv("RTSP_URL") or "").strip()
+        kameralar = [k]
+    kameralar = [k for k in kameralar if k["ip"] or k["rtsp_url"]]
+    if not kameralar:
+        raise KameraHatasi(".env icinde kamera yok (KAMERA1_IP, KAMERA1_SIFRE ... satirlarini doldurun).")
+    isimler = [k["isim"].lower() for k in kameralar]
+    if len(set(isimler)) != len(isimler):
+        raise KameraHatasi(".env icinde ayni isimli iki kamera var; her kameraya farkli isim verin.")
+    return kameralar
+
+
+def kamera_ayari(isim: str | None = None) -> dict:
+    """Isimdeki kamera (buyuk/kucuk harf fark etmez); isim yoksa ilk kamera."""
+    kameralar = kameralari_oku()
+    if isim is None:
+        return kameralar[0]
+    for k in kameralar:
+        if k["isim"].lower() == isim.lower():
+            return k
+    raise KameraHatasi(f"'{isim}' adli kamera .env icinde yok. Kameralar: "
+                       + ", ".join(k["isim"] for k in kameralar))
 
 
 def onvif_baglan(ayar: dict):
@@ -75,7 +112,9 @@ def onvif_rtsp_adresi(ayar: dict) -> str:
             f"ONVIF baglantisi kurulamadi: {e}\n"
             "  - IP ve ONVIF portunu kontrol edin (80, 8000, 8080, 8899, 2020 deneyin).\n"
             "  - Kamerada ONVIF acik mi ve kullanici adi/sifre dogru mu?\n"
-            "  - Kamera saati cok farkliysa bazi kameralar girisi reddeder."
+            "  - Kamera saati cok farkliysa bazi kameralar girisi reddeder.\n"
+            "  - 'Sender not Authorized': Dahua tabanli kameralarda (Bullwark vb.) ONVIF sifresi web\n"
+            "    sifresinden ayridir: web arayuzunde Sistem > Hesap > ONVIF Kullanici."
         ) from e
 
     if not profiller:
@@ -121,9 +160,8 @@ def sifreyi_gizle(url: str) -> str:
     return urlunsplit((parca.scheme, netloc, parca.path, parca.query, parca.fragment))
 
 
-def rtsp_adresi() -> str:
-    """.env'deki ayarlardan kullanici/sifre eklenmis RTSP adresini dondurur."""
-    ayar = ayarlari_oku()
+def rtsp_adresi(ayar: dict) -> str:
+    """Kameranin kullanici/sifre eklenmis RTSP adresini dondurur."""
     url = ayar["rtsp_url"] or onvif_rtsp_adresi(ayar)
     return kimlik_ekle(url, ayar["kullanici"], ayar["sifre"])
 
@@ -165,7 +203,7 @@ class CanliKamera:
 
     YENIDEN_DENEME_SN = 5
 
-    def __init__(self, url_saglayici=rtsp_adresi, kayitci=None):
+    def __init__(self, url_saglayici, kayitci=None):
         import logging
         import threading
 
